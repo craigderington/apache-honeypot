@@ -34,8 +34,17 @@ fi
 
 echo "== ports =="
 listening() { (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -q "[:.]$1 "; }
-listening 8081 && bad "something already listening on 8081 (our HTTP honeypot)" \
-               || ok "8081 free"
+if listening 8081; then
+  # Our own honeypot holding 8081 is fine — this script is safe to re-run.
+  if docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null \
+     | grep -q 'apache-honey.*:8081'; then
+    ok "8081 held by our own apache-honey (stack already up)"
+  else
+    bad "8081 in use by something that is not this stack"
+  fi
+else
+  ok "8081 free"
+fi
 listening 2222 && warn "2222 in use — that is specterpot's SSH honeypot, not ours" \
                || ok "2222 free (belongs to spectre-ssh-honeypot)"
 
