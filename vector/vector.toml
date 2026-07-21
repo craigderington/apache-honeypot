@@ -1,0 +1,24 @@
+# ---- Sources -----------------------------------------------------------------
+[sources.apache]
+type = "file"
+include = ["/logs/apache/access.json"]
+read_from = "beginning"
+
+# ---- Transforms --------------------------------------------------------------
+# Apache: each line is already our JSON. Parse, keep a raw copy, coerce ts.
+[transforms.apache_parse]
+type = "remap"
+inputs = ["apache"]
+source = '''
+  parsed = parse_json!(.message)
+  parsed.raw = parsed
+  parsed.ts = parse_timestamp!(parsed.ts, format: "%Y-%m-%dT%H:%M:%S%z")
+  . = parsed
+'''
+
+# ---- Sinks -------------------------------------------------------------------
+[sinks.pg_http]
+type = "postgres"
+inputs = ["apache_parse"]
+endpoint = "postgres://${PG_USER}:${PG_PASS}@postgres:5432/${PG_DB}"
+table = "http_events"

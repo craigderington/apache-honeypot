@@ -1,0 +1,91 @@
+name: honeypot-stack
+
+networks:
+  # Honeypots live here; reachable from the host so attackers can hit them.
+  honeypot-net:
+    driver: bridge
+  # Collector plane. internal:true == no route to the internet, ever.
+  collector-net:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
+  apache-logs:
+
+services:
+  # ---------------------------------------------------------------------------
+  # Apache HTTP honeypot — real httpd, declawed. Looks vulnerable, runs nothing.
+  # ---------------------------------------------------------------------------
+  apache-honey:
+    build: ./apache
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./apache/docroot:/usr/local/apache2/htdocs:ro
+      - apache-logs:/usr/local/apache2/logs
+    networks: [honeypot-net]
+    read_only: true
+    tmpfs:
+      - /tmp
+    # httpd listens on 8080 as uid 33, so it needs no privileges at all — not
+    # even NET_BIND_SERVICE. Granting NET_BIND_SERVICE alone (to bind :80) was
+    # actively harmful: it stripped CAP_SETGID, setgid() failed, and the workers
+    # stayed root. Unprivileged end to end is both simpler and stronger.
+    user: "33:33"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
+
+  # ---------------------------------------------------------------------------
+  # Postgres — collector store. No exposed port. Lives only on collector-net.
+  # Deliberately unpublished: query it with `docker compose exec postgres psql`.
+  # Note there are other Postgres instances on this host (see README); this one
+  # is reachable only from vector, over collector-net.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      # The :? guard makes a missing .env fail loudly and immediately. Without
+      # it compose only *warns* and substitutes empty strings, which is easy to
+      # miss under `up -d` and surfaces later as a confusing Postgres error.
+      POSTGRES_DB: "${PG_DB:?unset - copy .env.example to .env and set PG_PASS}"
+      POSTGRES_USER: "${PG_USER:?unset - copy .env.example to .env and set PG_PASS}"
+      POSTGRES_PASSWORD: "${PG_PASS:?unset - copy .env.example to .env and set PG_PASS}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [collector-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER} -d ${PG_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Vector — one-way pipe. Reads log volumes, parses, writes rows. Straddles
+  # both nets but only tails logs (read-only) and writes to pg. No inbound.
+  # ---------------------------------------------------------------------------
+  vector:
+    image: timberio/vector:latest-debian
+    restart: unless-stopped
+    # Vector's default config path is /etc/vector/vector.yaml; point it at ours.
+    # Since 0.5x, ${VAR} interpolation in configs is opt-in behind this flag.
+    # Safe here: the only secret is PG_PASS, on an internal-only network.
+    environment:
+      VECTOR_CONFIG: /etc/vector/vector.toml
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: "true"
+      PG_DB: ${PG_DB}
+      PG_USER: ${PG_USER}
+      PG_PASS: ${PG_PASS}
+    volumes:
+      - ./vector/vector.toml:/etc/vector/vector.toml:ro
+      - apache-logs:/logs/apache:ro
+    networks: [collector-net, honeypot-net]
+    depends_on:
+      postgres:
+        condition: service_healthy

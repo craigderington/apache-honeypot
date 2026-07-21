@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Admin Console</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#1a1a1a;color:#ddd;
+       display:grid;place-items:center;height:100vh;margin:0}
+  form{background:#242424;padding:2rem;border-radius:8px;width:280px}
+  input{width:100%;padding:.6rem;margin:.4rem 0;box-sizing:border-box;
+        background:#111;border:1px solid #333;color:#eee;border-radius:4px}
+  button{width:100%;padding:.6rem;margin-top:.6rem;background:#3a6ea5;
+         color:#fff;border:0;border-radius:4px;cursor:pointer}
+  h2{margin:0 0 1rem;font-weight:500}
+</style>
+<form method="post" action="/admin/login">
+  <h2>Sign in</h2>
+  <input name="username" placeholder="Username" autocomplete="off">
+  <input name="password" type="password" placeholder="Password">
+  <button>Log in</button>
+</form>
